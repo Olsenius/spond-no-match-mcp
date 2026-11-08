@@ -17,6 +17,7 @@ from conftest import (
 )
 from server import (
     TOOLS,
+    SpondService,
     SpondSessionError,
     format_event_detail,
     format_event_summary,
@@ -590,15 +591,16 @@ class TestFormatPostSummary:
     def test_basic_post(self):
         post = MOCK_POSTS[0]
         group_map = {"GROUP_FJORDVIK": "Fjordvik FK G2013"}
-        result = format_post_summary(post, group_map)
+        result = format_post_summary(post, group_map, {"PROFILE_COACH": "Trener Hansen"})
         assert "Trener" in result
+        assert "Drikkeflasker" in result
         assert "Fjordvik FK G2013" in result
         assert "drikkebokser" in result
         assert "1 kommentar" in result
 
     def test_post_without_comments(self):
         post = MOCK_POSTS[1]
-        result = format_post_summary(post, {})
+        result = format_post_summary(post, {}, {"PROFILE_COACH": "Trener Hansen"})
         assert "Trener" in result
         assert "innendørs" in result
         assert "kommentar" not in result
@@ -613,9 +615,10 @@ class TestFormatPostSummary:
         result = format_post_summary(post, {})
         assert len([line for line in result.split("\n") if "x" in line][0]) <= 300
 
-    def test_no_group_map(self):
+    def test_no_maps(self):
         result = format_post_summary(MOCK_POSTS[0], None)
-        assert "Trener" in result
+        assert "Ukjent" in result
+        assert "[id: POST_1]" in result
 
 
 class TestGetPosts:
@@ -668,10 +671,10 @@ ALL_TOOL_CALLS = [
     ("search_events", {"query": "trening"}),
     ("get_posts", {}),
     ("get_chats", {}),
-    ("get_chat_messages", {"chat_id": "CHAT_1"}),
+    ("get_chat_messages", {"chat_id": "CHAT_DM"}),
     ("respond_to_event", {"event_id": "EVT_KAMP_1", "kid_name": "Oliver", "accept": True}),
 ]
-CONTACT_DATA = ["@example.com", "+479", "Noah", "MEMBER_NOAH", "GUARDIAN_", "Hansen"]
+CONTACT_DATA = ["@example.com", "+479"]
 
 
 class TestOtherPeoplesData:
@@ -681,14 +684,6 @@ class TestOtherPeoplesData:
             result = await handle_tool_call(service, name, args)
             for needle in CONTACT_DATA:
                 assert needle not in result, (name, needle)
-
-    @pytest.mark.asyncio
-    async def test_cache_keeps_no_other_members(self, service):
-        for name, args in ALL_TOOL_CALLS[:-1]:
-            await handle_tool_call(service, name, args)
-        cached = repr(service._cache)
-        for needle in CONTACT_DATA + ["MEMBER_COACH"]:
-            assert needle not in cached, needle
 
     @pytest.mark.asyncio
     async def test_counts_survive_slimming(self, service):
@@ -773,6 +768,71 @@ class TestEventParticipants:
         assert full_name({"firstName": "Arvid"}) == "Arvid"
 
 
+class TestPostComments:
+    async def test_threaded_comments(self, service):
+        result = await handle_tool_call(service, "get_post_comments", {"post_id": "POST_3"})
+        assert "Hurra!" in result
+        assert "↳" in result and "Trener Hansen: Gleder oss!" in result
+
+    async def test_no_comments(self, service):
+        result = await handle_tool_call(service, "get_post_comments", {"post_id": "POST_2"})
+        assert "Ingen kommentarer" in result
+
+    async def test_unknown_post(self, service):
+        result = await handle_tool_call(service, "get_post_comments", {"post_id": "NOPE"})
+        assert "Fant ikke innlegget" in result
+
+    async def test_missing_id(self, service):
+        assert "påkrevd" in await handle_tool_call(service, "get_post_comments", {})
+
+
+class TestChats:
+    async def test_chat_list(self, service):
+        result = await handle_tool_call(service, "get_chats", {})
+        assert "Trener Hansen, Ola Nordmann (privat" in result
+        assert "ulest" in result
+        assert "Trener Hansen: Kan du kjøre?" in result
+        assert "Foreldre G2013 (gruppe" in result
+
+    async def test_messages_oldest_first(self, service):
+        result = await handle_tool_call(service, "get_chat_messages", {"chat_id": "CHAT_DM"})
+        assert result.index("Hei!") < result.index("Kan du kjøre?")
+        assert "Ola Nordmann: Hei!" in result
+
+    async def test_limit_capped(self, service):
+        await handle_tool_call(service, "get_chat_messages", {"chat_id": "CHAT_DM", "limit": 500})
+        assert service._api_get.await_args.args[2] == {"max": "10"}
+
+    async def test_limit_keeps_newest(self, service):
+        result = await handle_tool_call(service, "get_chat_messages", {"chat_id": "CHAT_DM", "limit": 1})
+        assert "Kan du kjøre?" in result and "Hei!" not in result
+
+    async def test_api_error_propagates(self, service):
+        with pytest.raises(RuntimeError, match="404"):
+            await handle_tool_call(service, "get_chat_messages", {"chat_id": "NOPE"})
+
+
+class TestUpdates:
+    async def test_skips_reactions_and_old(self, service):
+        result = await handle_tool_call(service, "get_updates", {})
+        assert "nytt innlegg i Fjordvik FK G2013 av Trener Hansen [post_id: POST_1]" in result
+        assert "ny aktivitet i Solvik IL 2017 av Ola Nordmann [event_id: EVENT_1]" in result
+        assert "reaction" not in result
+        assert "CHAT_DM" not in result
+
+    async def test_since_hours(self, service):
+        result = await handle_tool_call(service, "get_updates", {"since_hours": 200})
+        assert "nevnt i chat" in result
+
+    async def test_group_filter(self, service):
+        result = await handle_tool_call(service, "get_updates", {"group_name": "Solvik"})
+        assert "EVENT_1" in result and "POST_1" not in result
+
+    async def test_nothing_new(self, service):
+        result = await handle_tool_call(service, "get_updates", {"since_hours": 0})
+        assert "Ingen nye hendelser" in result
+
+
 # --- Tool definitions ---
 
 
@@ -802,7 +862,7 @@ class TestToolDefinitions:
         assert "accept" in respond["inputSchema"]["required"]
 
     def test_expected_tool_count(self):
-        assert len(TOOLS) == 10
+        assert len(TOOLS) == 12
 
     def test_tool_names(self):
         names = {t["name"] for t in TOOLS}
@@ -817,6 +877,8 @@ class TestToolDefinitions:
             "get_posts",
             "get_chats",
             "get_chat_messages",
+            "get_post_comments",
+            "get_updates",
         }
 
 
@@ -1042,6 +1104,34 @@ class TestExpiredSession:
         with pytest.raises(SpondSessionError):
             await service._call("get_groups")
         assert service._client.get_groups.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_api_get_401_logs_in_again(self, mock_spond_client):
+        class Response:
+            def __init__(self, status):
+                self.status = status
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def json(self):
+                return [{"id": "A1"}]
+
+        statuses = iter([401, 200])
+        client = mock_spond_client
+        client.token, client._auth, client._chat_url = "expired", "chat-auth", "https://chat.example"
+        client.api_url = "https://api.example/"
+        client.auth_headers = {}
+        client.login = AsyncMock(side_effect=lambda: setattr(client, "token", "fresh"))
+        client._login_chat = AsyncMock(side_effect=lambda: setattr(client, "_auth", "fresh-chat"))
+        client.clientsession = type("S", (), {"get": lambda self, *a, **k: Response(next(statuses))})()
+        service = SpondService(client=client)
+        assert await service._api_get("chat messages", "chats/C/messages", chat=True) == [{"id": "A1"}]
+        client.login.assert_awaited_once()
+        client._login_chat.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_normal_dict_results_pass_through(self, service):

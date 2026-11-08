@@ -4,11 +4,11 @@ An [MCP](https://modelcontextprotocol.io/) server for managing kids' sports acti
 
 ## Features
 
-- **Six tools** — list groups, upcoming events, event details, attendance status, RSVP, and search
+- **Spond in one place** — groups, events, attendance, RSVP, search, what's new, posts and chats
 - **Finds your kids** — kids where you are a guardian in Spond, with their status on every event
 - **Norwegian output** — responses formatted in Norwegian (dates, weekdays, status labels)
 - **TTL caching** — groups cached 1h, events 5min to minimize API calls
-- **Keeps other families' data out** — see [Privacy](#privacy)
+- **No contact details** — see [Privacy](#privacy)
 - **Bearer token auth** — optional authentication for protecting sensitive family data
 - **Scale-to-zero ready** — lightweight Python server, works great on Knative
 
@@ -23,6 +23,15 @@ An [MCP](https://modelcontextprotocol.io/) server for managing kids' sports acti
 | `get_attendance`      | Show which events are missing responses for your kids           |
 | `respond_to_event`    | Accept or decline an event for a family member                  |
 | `search_events`       | Search upcoming events by text in title or description          |
+| `get_updates`         | What's new (the app's notification feed): posts, comments, mentions, event changes; filter by group and `since_hours` |
+| `get_posts`           | Group wall posts with comment counts                            |
+| `get_post_comments`   | One post with all comments and replies                          |
+| `get_chats`           | Recent chats (DM, group, club) with last message and unread flag |
+| `get_chat_messages`   | Message history for one chat (newest 10, oldest first)          |
+
+All tools except `respond_to_event` are read-only. Chat history, `get_updates` and post comments use
+Spond endpoints the `spond` library does not wrap (`GET {chat_url}/chats/{id}/messages`, `GET /core/v1/activities`);
+these are plain GETs and do not mark anything as read.
 
 ## Quick Start
 
@@ -105,12 +114,11 @@ slims everything right after fetching:
 
 - Groups keep their name, member count and your kids' member IDs.
 - Events keep what the tools show; responses keep the counts and only your kids' IDs.
-- Posts and chats keep the text, time and the sender's first name.
 - The raw copies the Spond library keeps of its last responses are dropped.
 
-Tool answers and the cache therefore hold no other members' names or contact details,
-apart from what people write in posts and messages, and `get_event_participants`.
-That tool shows the full names of the participants in one event, as the Spond app does.
+Posts, comments, chats and `get_updates` show senders' full names, as the Spond app does.
+To resolve them the server caches a map from member and profile IDs to full names for
+an hour; it holds no contact details. `get_event_participants` shows the full names of the participants in one event, as the Spond app does.
 It fetches the event fresh each time, never caches the names, shows no contact details,
 and shows nothing when the organiser has hidden the participants. Logs hold no kid names, member IDs
 or Spond responses, and a failed login does not log Spond's login answer.
