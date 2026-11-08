@@ -356,6 +356,14 @@ def mock_activities():
             "user": {"id": "MEMBER_PARENT_B"},
         },
         {
+            "id": "A3b",
+            "type": "new_post",
+            "timestamp": ago(3.5),
+            "post": {"id": "POST_1"},
+            "group": {"id": "GROUP_FJORDVIK", "name": "Fjordvik FK G2013"},
+            "user": {"id": "PROFILE_COACH", "name": "Trener Hansen"},
+        },
+        {
             "id": "A4",
             "type": "chat_mention",
             "timestamp": ago(100),
