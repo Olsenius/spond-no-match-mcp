@@ -43,8 +43,8 @@ FIELDS = [
         "label": "Docling URL",
         "type": "text",
         "required": False,
-        "help": "Optional docling-serve address, used by get_attachment to read PDFs as text. "
-        "Empty = PDFs are shown as a link.",
+        "help": "Optional docling-serve address for reading PDF attachments: tables as Markdown "
+        "and scanned pages through OCR. Empty, or if docling fails = PDFs are read with pypdf.",
     },
     {
         "key": "MCP_READ_ONLY",

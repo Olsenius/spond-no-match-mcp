@@ -1,6 +1,9 @@
 """Spond MCP server — service layer, tool definitions, and formatting."""
 
+import asyncio
+import io
 import logging
+import re
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -8,6 +11,7 @@ from urllib.parse import unquote, urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
+import pypdf
 from opentelemetry.trace import SpanKind
 from spond.spond import Spond
 
@@ -1320,14 +1324,54 @@ async def find_attachment(service: SpondService, attachment_id: str) -> dict | s
 
 
 async def convert_pdf(docling_url: str, data: bytes, filename: str) -> str:
-    async with http_client() as http:
-        r = await http.post(
-            f"{docling_url.rstrip('/')}/v1/convert/file",
-            files={"files": (filename, data, "application/pdf")},
-            data={"to_formats": "text"},
+    """PDF text through docling-serve: tables as Markdown, OCR for scanned pages."""
+    with telemetry.span("docling convert", kind=SpanKind.CLIENT) as current:
+        try:
+            async with http_client() as http:
+                r = await http.post(
+                    f"{docling_url.rstrip('/')}/v1/convert/file",
+                    files={"files": (filename, data, "application/pdf")},
+                    data={"to_formats": "text"},
+                )
+                r.raise_for_status()
+                return (r.json().get("document") or {}).get("text_content") or ""
+        except Exception as e:
+            telemetry.mark_error(current, e)
+            raise
+
+
+COLUMN_GAP = re.compile(r" {2,}")
+
+
+def pdf_text(data: bytes) -> str:
+    """PDF text with pypdf. No OCR: scanned pages give no text.
+
+    Layout mode keeps each table row on one line; the padding between columns
+    shrinks to two spaces so the text stays short.
+    """
+    reader = pypdf.PdfReader(io.BytesIO(data))
+    pages = []
+    for page in reader.pages:
+        lines = (
+            COLUMN_GAP.sub("  ", line.strip()) for line in page.extract_text(extraction_mode="layout").splitlines()
         )
-        r.raise_for_status()
-        return (r.json().get("document") or {}).get("text_content") or ""
+        pages.append("\n".join(lines).strip("\n"))
+    return "\n\n".join(p for p in pages if p)
+
+
+async def read_pdf(service: SpondService, data: bytes, filename: str) -> str:
+    """Docling when DOCLING_URL is set, otherwise or if docling fails, pypdf."""
+    if service.docling_url:
+        try:
+            return await convert_pdf(service.docling_url, data, filename)
+        except (httpx.HTTPError, ValueError) as e:
+            logger.warning("docling failed (%s); falling back to pypdf", type(e).__name__)
+    with telemetry.span("pypdf extract") as current:
+        try:
+            return await asyncio.to_thread(pdf_text, data)
+        except Exception as e:
+            telemetry.mark_error(current, e)
+            raise
 
 
 async def handle_get_attachment(service: SpondService, attachment_id: str) -> str:
@@ -1340,20 +1384,23 @@ async def handle_get_attachment(service: SpondService, attachment_id: str) -> st
     is_pdf = "pdf" in ftype.lower() or name.lower().endswith(".pdf") or urlparse(url).path.lower().endswith(".pdf")
     if not is_pdf or not url:
         return f"{header}\n{link}"
-    docling_url = service.docling_url
-    if not docling_url:
-        return f"{header}\nPDF-lesing er ikke satt opp (DOCLING_URL mangler).\n{link}"
     try:
-        async with http_client() as http:
-            data = await fetch_attachment(http, url)
-        text = (await convert_pdf(docling_url, data, name)).strip()
+        with telemetry.span("spond attachment download", kind=SpanKind.CLIENT):
+            async with http_client() as http:
+                data = await fetch_attachment(http, url)
     except AttachmentRejected as e:
         return f"{header}\nKan ikke lese filen ({e}).\n{link}"
     except httpx.HTTPError as e:
-        logger.warning("get_attachment %s failed: %s", attachment_id, e)
+        logger.warning("get_attachment download failed: %s", type(e).__name__)
+        return f"{header}\nKlarte ikke å laste ned PDF-en ({type(e).__name__}).\n{link}"
+    try:
+        text = (await read_pdf(service, data, name)).strip()
+    except Exception as e:
+        logger.warning("get_attachment could not read the PDF: %s", type(e).__name__)
         return f"{header}\nKlarte ikke å lese PDF-en ({type(e).__name__}).\n{link}"
     if not text:
-        return f"{header}\nFant ingen tekst i PDF-en.\n{link}"
+        hint = "" if service.docling_url else " Sett DOCLING_URL for å lese skannede PDF-er."
+        return f"{header}\nFant ingen tekst i PDF-en; den er trolig skannet.{hint}\n{link}"
     if len(text) > ATTACHMENT_TEXT_LIMIT:
         rest = len(text) - ATTACHMENT_TEXT_LIMIT
         text = text[:ATTACHMENT_TEXT_LIMIT] + f"… (avkortet, {rest} tegn til)"

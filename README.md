@@ -28,7 +28,7 @@ An [MCP](https://modelcontextprotocol.io/) server for managing kids' sports acti
 | `get_post_comments`   | One post with all comments and replies                          |
 | `get_chats`           | Recent chats (DM, group, club) with last message and unread flag |
 | `get_chat_messages`   | Message history for one chat (newest 10, oldest first)          |
-| `get_attachment`      | Attachment (📎) by id: PDF as text via [docling-serve](https://github.com/docling-project/docling-serve) (`DOCLING_URL`), otherwise name and link |
+| `get_attachment`      | Attachment (📎) by id: PDF as text, other files as name and link (see [PDF attachments](#pdf-attachments)) |
 
 All tools except `respond_to_event` are read-only. Chat history, `get_updates` and post comments use
 Spond endpoints the `spond` library does not wrap (`GET {chat_url}/chats/{id}/messages`, `GET /core/v1/activities`);
@@ -79,7 +79,7 @@ The image has a Docker `HEALTHCHECK` on `/healthz` and keeps saved settings in t
 | `SPOND_PASSWORD` | yes | | Spond account password (never returned) |
 | `KIDS_CONFIG`    | yes | | First names, comma separated or a JSON list, to limit which kids are used |
 | `MCP_READ_ONLY`  | yes | `false` | `true` hides and refuses `respond_to_event` |
-| `DOCLING_URL`    | yes | | docling-serve address; `get_attachment` reads PDFs as text through it |
+| `DOCLING_URL`    | yes | | Optional docling-serve address for reading PDFs (see [PDF attachments](#pdf-attachments)) |
 | `MCP_AUTH_TOKEN` | no | | Bearer token for `/mcp` (see below) |
 | `CONFIG_TOKEN`   | no | `MCP_AUTH_TOKEN` | Bearer token for `/config` and `/healthz?check=1` |
 | `DATA_DIR`       | no | `/data` | Where saved settings are kept (`settings.json`, mode 0600) |
@@ -107,6 +107,22 @@ guardian for someone else's child:
 ```
 
 The older format, `[{"name": "Oliver", "groups": ["Team 2013"]}]`, still works; `groups` is ignored.
+
+## PDF attachments
+
+`get_attachment` downloads PDFs from `https://spond.com` only (same-host redirects, 20 MB cap)
+and returns their text, cut at 15 000 characters.
+
+- By default the server reads the text itself with [pypdf](https://pypi.org/project/pypdf/), in
+  layout mode so table columns stay lined up. pypdf has no OCR: a scanned PDF gives no text, and
+  the answer says so and shows the link.
+- With `DOCLING_URL` set, PDFs go to [docling-serve](https://github.com/docling-project/docling-serve)
+  first (`POST /v1/convert/file`). It returns tables as Markdown and reads scanned pages with OCR.
+  If docling fails or times out (120 s), the server falls back to pypdf.
+
+docling-serve is heavy: the CPU image (`quay.io/docling-project/docling-serve-cpu`) is about 8 GB,
+uses about 0.8 GB idle and 1.5–2.5 GB while converting, and takes about 4 s per page on 4 cores.
+pypdf takes a few milliseconds per page.
 
 ## Privacy
 

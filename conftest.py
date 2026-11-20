@@ -453,3 +453,30 @@ def make_client(monkeypatch):
         return TestClient(main.app, raise_server_exceptions=False)
 
     return make
+
+
+def make_pdf(rows: list[list[str]]) -> bytes:
+    """A one-page synthetic PDF. Each row is a line; cells are placed in columns 150 pt apart."""
+    ops = ["BT /F1 12 Tf"]
+    for r, row in enumerate(rows):
+        for c, cell in enumerate(row):
+            ops.append(f"1 0 0 1 {72 + 150 * c} {760 - 20 * r} Tm ({cell}) Tj")
+    ops.append("ET")
+    stream = "\n".join(ops).encode()
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+        b"/Resources << /Font << /F1 5 0 R >> >> >>",
+        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out, offsets = bytearray(b"%PDF-1.4\n"), []
+    for i, obj in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + obj + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    return bytes(out)

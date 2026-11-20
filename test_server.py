@@ -17,6 +17,7 @@ from conftest import (
     MOCK_GROUPS,
     MOCK_POSTS,
     MOCK_PROFILE,
+    make_pdf,
 )
 from server import (
     TOOLS,
@@ -1209,15 +1210,22 @@ class TestAttachments:
         service.get_chat_messages = AsyncMock(return_value=[self.MSG])
         return service
 
+    PDF = make_pdf([["Terminliste Fjordvik FK G2013"], ["Dato", "Bortelag"], ["01.03.2027", "Solvik IL"]])
+
     @pytest.fixture
-    def mock_http(self, monkeypatch):
+    def docling(self):
+        """How the fake docling-serve answers: a status code and the text it returns."""
+        return {"status": 200, "text": "x" * 15010}
+
+    @pytest.fixture
+    def mock_http(self, monkeypatch, docling):
         calls = []
 
         def handler(request):
             calls.append(request)
             if request.url.path == "/v1/convert/file":
-                return httpx.Response(200, json={"document": {"text_content": "x" * 15010}})
-            return httpx.Response(200, content=b"%PDF-1.4")
+                return httpx.Response(docling["status"], json={"document": {"text_content": docling["text"]}})
+            return httpx.Response(200, content=self.PDF)
 
         monkeypatch.setattr(server, "http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
         return calls
@@ -1241,12 +1249,45 @@ class TestAttachments:
         assert result.endswith("… (avkortet, 10 tegn til)")
         assert [c.url.host for c in mock_http] == ["spond.com", "docling.test"]
 
-    async def test_no_docling(self, att_service, mock_http, monkeypatch):
+    async def test_pypdf_without_docling(self, att_service, mock_http):
         att_service.docling_url = ""
         result = await handle_tool_call(att_service, "get_attachment", {"id": "chat:CH:7:0"})
-        assert "PDF-lesing er ikke satt opp" in result
+        assert result.startswith("📎 Terminliste.pdf (PDF)\n\nTerminliste Fjordvik FK G2013")
+        assert "\nDato  Bortelag\n01.03.2027  Solvik IL" in result
+        assert [c.url.host for c in mock_http] == ["spond.com"]
+
+    @pytest.mark.parametrize("status", [500, 504])
+    async def test_falls_back_to_pypdf_when_docling_fails(self, att_service, mock_http, docling, status):
+        att_service.docling_url = "https://docling.test"
+        docling["status"] = status
+        result = await handle_tool_call(att_service, "get_attachment", {"id": "chat:CH:7:0"})
+        assert "Solvik IL" in result
+        assert [c.url.host for c in mock_http] == ["spond.com", "docling.test"]
+
+    async def test_falls_back_when_docling_unreachable(self, att_service, monkeypatch):
+        def handler(request):
+            if request.url.host == "docling.test":
+                raise httpx.ConnectError("refused")
+            return httpx.Response(200, content=self.PDF)
+
+        monkeypatch.setattr(server, "http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        att_service.docling_url = "https://docling.test"
+        assert "Solvik IL" in await handle_tool_call(att_service, "get_attachment", {"id": "chat:CH:7:0"})
+
+    async def test_scanned_pdf_hint(self, att_service, monkeypatch):
+        att_service.docling_url = ""
+        transport = httpx.MockTransport(lambda r: httpx.Response(200, content=make_pdf([])))
+        monkeypatch.setattr(server, "http_client", lambda: httpx.AsyncClient(transport=transport))
+        result = await handle_tool_call(att_service, "get_attachment", {"id": "chat:CH:7:0"})
+        assert "trolig skannet" in result and "DOCLING_URL" in result
         assert f"Lenke: {self.PDF_URL}" in result
-        assert not mock_http
+
+    async def test_broken_pdf(self, att_service, monkeypatch):
+        transport = httpx.MockTransport(lambda r: httpx.Response(200, content=b"not a pdf"))
+        monkeypatch.setattr(server, "http_client", lambda: httpx.AsyncClient(transport=transport))
+        att_service.docling_url = ""
+        result = await handle_tool_call(att_service, "get_attachment", {"id": "chat:CH:7:0"})
+        assert "Klarte ikke å lese PDF-en" in result and f"Lenke: {self.PDF_URL}" in result
 
     async def test_images_and_video_link_only(self, att_service, mock_http):
         result = await handle_tool_call(att_service, "get_attachment", {"id": "comment:POST_M:C1:0"})
