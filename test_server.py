@@ -829,6 +829,11 @@ class TestChats:
 
 
 class TestUpdates:
+    def test_labels_seen_in_spond(self):
+        acts = [{"type": t, "timestamp": "2026-11-19T19:17:00Z"} for t in ("accept_spond", "task_taken")]
+        lines = [server.format_activity(a, {}, {}) for a in acts]
+        assert "svarte ja" in lines[0] and "tok en oppgave" in lines[1]
+
     async def test_skips_reactions_and_old(self, service):
         result = await handle_tool_call(service, "get_updates", {})
         assert "nytt innlegg i Fjordvik FK G2013 av Trener Hansen [post_id: POST_1]" in result

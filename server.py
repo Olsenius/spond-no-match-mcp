@@ -642,6 +642,11 @@ ACTIVITY_LABELS = {
     "update_spond_comment": "kommentar på aktivitet",
     "invite_event": "invitert til aktivitet",
     "nag": "purring på svar",
+    "accept_spond": "svarte ja",
+    "decline_spond": "svarte nei",
+    "deleted_spond": "slettet aktivitet",
+    "delete_series": "slettet serie",
+    "task_taken": "tok en oppgave",
 }
 # Reactions and profile edits are noise for a "what's new" summary.
 ACTIVITY_SKIP = ("reaction", "update_profile", "update_group", "muted")
