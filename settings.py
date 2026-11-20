@@ -11,7 +11,7 @@ import os
 import tempfile
 from pathlib import Path
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 logger = logging.getLogger("spond-mcp")
 
@@ -37,6 +37,14 @@ FIELDS = [
         "required": False,
         "help": "Optional first names, comma separated, to limit the kids. "
         "Empty = every kid the account is a guardian for.",
+    },
+    {
+        "key": "DOCLING_URL",
+        "label": "Docling URL",
+        "type": "text",
+        "required": False,
+        "help": "Optional docling-serve address, used by get_attachment to read PDFs as text. "
+        "Empty = PDFs are shown as a link.",
     },
     {
         "key": "MCP_READ_ONLY",
@@ -82,6 +90,8 @@ def validate(key: str, value: str) -> str:
         return "true" if parse_bool(key, value) else "false"
     if key == "KIDS_CONFIG":
         parse_kids(value)
+    if key == "DOCLING_URL" and value.strip() and not value.strip().startswith(("http://", "https://")):
+        raise ValueError("DOCLING_URL must start with http:// or https://")
     return value.strip()
 
 
@@ -138,6 +148,10 @@ class Settings:
     @property
     def kids(self) -> list[str]:
         return parse_kids(self.get("KIDS_CONFIG"))
+
+    @property
+    def docling_url(self) -> str:
+        return self.get("DOCLING_URL")
 
     @property
     def read_only(self) -> bool:

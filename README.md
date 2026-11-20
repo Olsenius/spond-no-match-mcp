@@ -28,7 +28,7 @@ An [MCP](https://modelcontextprotocol.io/) server for managing kids' sports acti
 | `get_post_comments`   | One post with all comments and replies                          |
 | `get_chats`           | Recent chats (DM, group, club) with last message and unread flag |
 | `get_chat_messages`   | Message history for one chat (newest 10, oldest first)          |
-| `get_attachment`      | Attachment (📎) by id: PDF as text via docling (`DOCLING_URL`), otherwise name and link |
+| `get_attachment`      | Attachment (📎) by id: PDF as text via [docling-serve](https://github.com/docling-project/docling-serve) (`DOCLING_URL`), otherwise name and link |
 
 All tools except `respond_to_event` are read-only. Chat history, `get_updates` and post comments use
 Spond endpoints the `spond` library does not wrap (`GET {chat_url}/chats/{id}/messages`, `GET /core/v1/activities`);
@@ -79,6 +79,7 @@ The image has a Docker `HEALTHCHECK` on `/healthz` and keeps saved settings in t
 | `SPOND_PASSWORD` | yes | | Spond account password (never returned) |
 | `KIDS_CONFIG`    | yes | | First names, comma separated or a JSON list, to limit which kids are used |
 | `MCP_READ_ONLY`  | yes | `false` | `true` hides and refuses `respond_to_event` |
+| `DOCLING_URL`    | yes | | docling-serve address; `get_attachment` reads PDFs as text through it |
 | `MCP_AUTH_TOKEN` | no | | Bearer token for `/mcp` (see below) |
 | `CONFIG_TOKEN`   | no | `MCP_AUTH_TOKEN` | Bearer token for `/config` and `/healthz?check=1` |
 | `DATA_DIR`       | no | `/data` | Where saved settings are kept (`settings.json`, mode 0600) |

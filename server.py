@@ -1,7 +1,6 @@
 """Spond MCP server — service layer, tool definitions, and formatting."""
 
 import logging
-import os
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -117,8 +116,9 @@ class SpondService:
     GROUPS_TTL = 3600.0  # 1 hour
     EVENTS_TTL = 300.0  # 5 minutes
 
-    def __init__(self, client: Spond, kids_config: list | None = None):
+    def __init__(self, client: Spond, kids_config: list | None = None, docling_url: str = ""):
         self._client = client
+        self.docling_url = docling_url
         self._names = kid_name_filter(kids_config)
         self._cache: dict[str, tuple[Any, float]] = {}
         self._profile_id: str | None = None
@@ -1340,7 +1340,7 @@ async def handle_get_attachment(service: SpondService, attachment_id: str) -> st
     is_pdf = "pdf" in ftype.lower() or name.lower().endswith(".pdf") or urlparse(url).path.lower().endswith(".pdf")
     if not is_pdf or not url:
         return f"{header}\n{link}"
-    docling_url = os.environ.get("DOCLING_URL", "").strip()
+    docling_url = service.docling_url
     if not docling_url:
         return f"{header}\nPDF-lesing er ikke satt opp (DOCLING_URL mangler).\n{link}"
     try:

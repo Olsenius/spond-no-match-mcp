@@ -1235,14 +1235,14 @@ class TestAttachments:
         assert "📎" not in server.format_message_summary({"text": "hei"}, {}, "CH")
 
     async def test_chat_pdf_converted_and_capped(self, att_service, mock_http, monkeypatch):
-        monkeypatch.setenv("DOCLING_URL", "https://docling.test")
+        att_service.docling_url = "https://docling.test"
         result = await handle_tool_call(att_service, "get_attachment", {"id": "chat:CH:7:0"})
         assert result.startswith("📎 Terminliste.pdf (PDF)")
         assert result.endswith("… (avkortet, 10 tegn til)")
         assert [c.url.host for c in mock_http] == ["spond.com", "docling.test"]
 
     async def test_no_docling(self, att_service, mock_http, monkeypatch):
-        monkeypatch.delenv("DOCLING_URL", raising=False)
+        att_service.docling_url = ""
         result = await handle_tool_call(att_service, "get_attachment", {"id": "chat:CH:7:0"})
         assert "PDF-lesing er ikke satt opp" in result
         assert f"Lenke: {self.PDF_URL}" in result
@@ -1298,8 +1298,11 @@ class TestAttachments:
                 await server.fetch_attachment(http, "https://spond.com/storage/big.pdf")
 
     async def test_foreign_pdf_link_not_fetched(self, att_service, mock_http, monkeypatch):
-        monkeypatch.setenv("DOCLING_URL", "https://docling.test")
-        msg = {**self.MSG, "clubMessage": {"attachments": [{"title": "a.pdf", "type": 2, "media": "https://evil.com/a.pdf"}]}}
+        att_service.docling_url = "https://docling.test"
+        msg = {
+            **self.MSG,
+            "clubMessage": {"attachments": [{"title": "a.pdf", "type": 2, "media": "https://evil.com/a.pdf"}]},
+        }
         att_service.get_chat_messages = AsyncMock(return_value=[msg])
         result = await handle_tool_call(att_service, "get_attachment", {"id": "chat:CH:7:0"})
         assert "Kan ikke lese filen" in result and "Lenke: https://evil.com/a.pdf" in result

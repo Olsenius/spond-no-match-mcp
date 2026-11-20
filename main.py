@@ -97,7 +97,7 @@ def create_service() -> SpondService:
     if not settings.configured:
         logger.warning("SPOND_USERNAME/SPOND_PASSWORD not set — API calls will fail")
     client = Spond(username=settings.username, password=settings.password)
-    return SpondService(client=client, kids_config=settings.kids)
+    return SpondService(client=client, kids_config=settings.kids, docling_url=settings.docling_url)
 
 
 def get_service() -> SpondService:

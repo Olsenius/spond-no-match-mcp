@@ -54,6 +54,13 @@ class TestSettings:
         assert s.username == ""
         assert not (tmp_path / "settings.json").exists()
 
+    def test_docling_url(self):
+        s = Settings({"DATA_DIR": ""})
+        s.update({"DOCLING_URL": " https://docling.example "}, [])
+        assert s.docling_url == "https://docling.example"
+        with pytest.raises(ValueError, match="http"):
+            s.update({"DOCLING_URL": "docling.example"}, [])
+
     def test_unknown_key(self):
         with pytest.raises(ValueError, match="unknown setting"):
             Settings({"DATA_DIR": ""}).update({"MCP_AUTH_TOKEN": "x"}, [])
@@ -126,7 +133,13 @@ class TestConfigAPI:
         assert resp.headers["cache-control"] == "no-store"
         doc = resp.json()
         assert doc["configured"] is False
-        assert [f["key"] for f in doc["fields"]] == ["SPOND_USERNAME", "SPOND_PASSWORD", "KIDS_CONFIG", "MCP_READ_ONLY"]
+        assert [f["key"] for f in doc["fields"]] == [
+            "SPOND_USERNAME",
+            "SPOND_PASSWORD",
+            "KIDS_CONFIG",
+            "DOCLING_URL",
+            "MCP_READ_ONLY",
+        ]
         assert {f["type"] for f in doc["fields"]} <= {"text", "url", "secret", "bool", "select"}
 
     def test_post_saves_and_applies_without_restart(self, client, tmp_path, monkeypatch):
